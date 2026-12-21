@@ -5,6 +5,7 @@ noncurrent_version_retention_days = 90
 
 # CI (GitHub Actions OIDC)
 github_repository      = "aditya27dev/budgettracker-terraform"
+github_sub_claim_prefix = "repo:aditya27dev@25629063/budgettracker-terraform@1422183023"
 github_environment     = "production"
 ci_role_name_prefix    = "budgettracker-github-actions"
 ci_managed_name_prefix = "budgettracker-dev"

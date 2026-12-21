@@ -10,7 +10,10 @@ locals {
 
   # Everything CI may read or change is named with this prefix.
   managed_prefix = var.ci_managed_name_prefix
-  state_key      = "${var.ci_state_key_prefix}terraform.tfstate"
+
+  # Subject prefix of this repo's OIDC tokens (see var.github_sub_claim_prefix).
+  sub_prefix = var.github_sub_claim_prefix
+  state_key  = "${var.ci_state_key_prefix}terraform.tfstate"
 
   managed_arns = {
     alarms    = "arn:aws:cloudwatch:${var.region}:${local.account_id}:alarm:${local.managed_prefix}-*"
@@ -54,8 +57,8 @@ data "aws_iam_policy_document" "plan_trust" {
       test     = "StringEquals"
       variable = "${local.oidc_host}:sub"
       values = [
-        "repo:${var.github_repository}:pull_request",
-        "repo:${var.github_repository}:ref:refs/heads/main",
+        "${local.sub_prefix}:pull_request",
+        "${local.sub_prefix}:ref:refs/heads/main",
       ]
     }
   }
@@ -83,7 +86,7 @@ data "aws_iam_policy_document" "apply_trust" {
     condition {
       test     = "StringEquals"
       variable = "${local.oidc_host}:sub"
-      values   = ["repo:${var.github_repository}:environment:${var.github_environment}"]
+      values   = ["${local.sub_prefix}:environment:${var.github_environment}"]
     }
   }
 }

@@ -37,6 +37,17 @@ variable "github_repository" {
   }
 }
 
+variable "github_sub_claim_prefix" {
+  description = "Prefix of the sub claim in this repo's GitHub OIDC tokens. The repo uses immutable subject claims, which embed the owner and repo IDs. Read it with: gh api repos/OWNER/REPO/actions/oidc/customization/sub"
+  type        = string
+  default     = "repo:aditya27dev@25629063/budgettracker-terraform@1422183023"
+
+  validation {
+    condition     = can(regex("^repo:[^:]+$", var.github_sub_claim_prefix))
+    error_message = "github_sub_claim_prefix must look like repo:<owner>[@id]/<repo>[@id], with no trailing colon."
+  }
+}
+
 variable "github_environment" {
   description = "GitHub environment (with required reviewers) whose jobs may assume the apply role."
   type        = string
