@@ -8,6 +8,8 @@ resource "aws_s3_bucket" "state" {
   #checkov:skip=CKV_AWS_144:Cross-region replication doubles storage cost; versioning covers accidental overwrite for a single-developer project.
   #checkov:skip=CKV_AWS_145:SSE-S3 is used instead of a customer-managed KMS key to avoid the 1 USD/month key charge.
   #checkov:skip=CKV2_AWS_62:No consumer for S3 event notifications on a state bucket.
+  #checkov:skip=CKV_AWS_21:Versioning is enabled by aws_s3_bucket_versioning.state (provider v4+ split resource).
+  #checkov:skip=CKV_AWS_19:SSE-S3 is enabled by aws_s3_bucket_server_side_encryption_configuration.state (provider v4+ split resource).
   bucket = "${var.bucket_prefix}-${random_id.suffix.hex}"
 
   # Losing state means Terraform forgets everything it manages. Make deletion a
