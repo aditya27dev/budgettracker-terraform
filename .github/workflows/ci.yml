@@ -88,7 +88,13 @@ jobs:
 
   plan:
     name: plan (dev)
-    if: github.event_name == 'pull_request'
+    # Dependabot PRs get no Actions secrets, so they cannot assume the plan
+    # role. They are deliberately not given AWS credentials either: dependency
+    # updates are unreviewed code. Provider bumps are still planned on main,
+    # and any change waits for approval there.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
     needs: [fmt, validate, tflint, checkov]
     runs-on: ubuntu-latest
     permissions:
