@@ -9,10 +9,11 @@ BudgetTracker is a personal finance app running on AWS Lambda, deployed with [SS
 | Component | Status |
 |---|---|
 | Remote state bootstrap (S3, versioned, encrypted, native locking) | ✅ Applied |
-| Lambda monitoring module (errors, throttles, p95 duration → SNS email) | ✅ Built and validated (deploys with `dev`) |
-| AWS Budgets module (zero-spend alert) | ✅ Built and validated (deploys with `dev`) |
-| `dev` environment wiring the modules | 🚧 In progress |
-| GitHub Actions CI/CD with OIDC (no stored AWS keys) | 🚧 In progress |
+| Lambda monitoring module (errors, throttles, p95 duration → SNS email) | ✅ Applied 2026-11-02 (alert path tested 2026-12-21) |
+| AWS Budgets module (zero-spend alert) | ✅ Applied 2026-11-02 |
+| `dev` environment wiring the modules (S3 backend, native locking) | ✅ Applied 2026-11-02 |
+| GitHub OIDC provider + least-privilege plan/apply roles | ✅ Applied 2026-12-21 (from `bootstrap/`) |
+| GitHub Actions CI/CD (PR checks, gated apply, Dependabot) | ✅ Built |
 
 ## Architecture
 
@@ -20,11 +21,11 @@ BudgetTracker is a personal finance app running on AWS Lambda, deployed with [SS
 flowchart LR
     subgraph GH["GitHub"]
         PR["Pull request<br/>fmt · validate · tflint · checkov · plan"]
-        MAIN["Merge to main<br/>apply after manual approval"]
+        MAIN["Merge to main<br/>plan, then apply after manual approval<br/>(production environment)"]
     end
 
     subgraph AWS["AWS account (eu-west-1)"]
-        OIDC["IAM OIDC provider<br/>+ least-privilege roles"]
+        OIDC["IAM OIDC provider<br/>plan role (read-only)<br/>apply role (environment-gated)"]
         STATE[("S3 state bucket<br/>versioned · encrypted<br/>native lockfile")]
 
         subgraph SST["Managed by SST (read-only here)"]
@@ -65,6 +66,15 @@ flowchart LR
 | Least-privilege resource policies with confused-deputy protection (`aws:SourceAccount`) | [`modules/lambda-monitoring/main.tf`](modules/lambda-monitoring/main.tf) |
 | Policy-as-code scanning with documented, justified `checkov` skips | inline `#checkov:skip` comments |
 | Version pinning: exact range in roots, minimum only in modules, committed `.terraform.lock.hcl` | `versions.tf` files |
+| Partial backend configuration, so the bucket name is never committed | [`environments/dev/versions.tf`](environments/dev/versions.tf) |
+| GitHub OIDC federation: no long-lived AWS keys anywhere | [`bootstrap/github-oidc.tf`](bootstrap/github-oidc.tf) |
+| Trust policies pinned to exact `sub` claims (PRs, `main`, one GitHub environment) | [`bootstrap/github-oidc.tf`](bootstrap/github-oidc.tf) |
+| Split plan/apply roles, scoped by name prefix and state key; no IAM or Lambda write access | [`bootstrap/github-oidc.tf`](bootstrap/github-oidc.tf) |
+| CI pipeline: `fmt`, `validate` matrix, `tflint`, `checkov`, then plan on PRs | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
+| Gated deploy: `-detailed-exitcode` skips the approval when nothing changes; no overlapping applies | [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) |
+| Supply-chain hygiene: Actions pinned to commit SHAs, `persist-credentials: false`, per-job `permissions` | [`.github/workflows/`](.github/workflows/) |
+| Automated provider and Action updates | [`.github/dependabot.yml`](.github/dependabot.yml) |
+| Shared lint rules with the AWS ruleset | [`.tflint.hcl`](.tflint.hcl) |
 
 ## Key decisions and trade-offs
 
@@ -78,17 +88,26 @@ flowchart LR
 | **p95 duration at 80% of timeout** | Warns before requests actually time out, and follows timeout changes automatically. | Measures tail latency only. |
 | **1-of-1 evaluation, missing data = not breaching** | The cron functions run once a day, so multi-period rules would never fire. | A single slow period can alert. |
 | **Unencrypted SNS topic** | CloudWatch can't publish to topics using the AWS-managed SNS key. A customer-managed key costs money. | Alert text (alarm names, states) is not sensitive. |
+| **CI roles live in `bootstrap/`, applied by a human** | CI can never widen its own permissions. | Changing CI permissions needs a local apply. |
+| **Separate plan and apply roles** | PRs only ever get read-only credentials. The apply role trusts only jobs in the `production` environment, which requires a reviewer. | Two roles and two secrets to manage. |
+| **Plans run with `-lock=false`** | Keeps the plan role fully read-only, not even able to write a lock file. | A PR plan can race an apply; it's informational only. |
+| **Apply re-plans instead of using a saved plan artifact** | A plan file would embed the alert email and function names in a downloadable artifact on a public repo. | What is applied can differ from what the plan job showed if state moved in between. |
+| **Function names and account ID masked in logs** | The repo is public, so its Actions logs are too. | Logs are harder to read. |
 
 ## Repository layout
 
 ```
-bootstrap/                  One-off: creates the remote state bucket (local state)
+bootstrap/                  One-off, local state: state bucket, GitHub OIDC provider, CI roles
 modules/
   lambda-monitoring/        CloudWatch alarms + SNS email alerts for existing Lambdas
   budgets/                  AWS Budgets zero-spend cost alert
 environments/
-  dev/                      (in progress) Wires modules together, S3 backend
-.github/workflows/          (in progress) PR checks and gated apply via OIDC
+  dev/                      Wires the modules together, S3 backend
+.github/
+  workflows/ci.yml          PR and main checks: fmt, validate, tflint, checkov, plan
+  workflows/deploy.yml      On merge to main: plan, then approval-gated apply
+  dependabot.yml            Weekly provider and Action updates
+.tflint.hcl                 Lint config shared by every root and module
 ```
 
 ## How to run
@@ -101,17 +120,33 @@ cd bootstrap
 cp terraform.tfvars.example terraform.tfvars
 terraform init
 terraform plan -out=bootstrap.tfplan
-terraform apply bootstrap.tfplan   # note the state_bucket_name output
+terraform apply bootstrap.tfplan   # note the state_bucket_name and github_*_role_arn outputs
 
-# 2. Environment (available once environments/dev lands)
+# 2. Environment
 cd ../environments/dev
 cp terraform.tfvars.example terraform.tfvars   # fill in function names and alert email
-terraform init -backend-config="bucket=<state_bucket_name>"
+cp backend.hcl.example backend.hcl             # set bucket to state_bucket_name
+terraform init -backend-config=backend.hcl
 terraform plan -out=dev.tfplan
 terraform apply dev.tfplan
 ```
 
 After the first apply, confirm the SNS subscription from the email AWS sends. Alerts are not delivered until you do.
+
+### CI/CD setup
+
+1. Create a GitHub environment named `production` with yourself as a required reviewer.
+2. Add these secrets (values come from the bootstrap outputs and your `terraform.tfvars`):
+
+| Secret | Scope | Value |
+|---|---|---|
+| `AWS_PLAN_ROLE_ARN` | Repository | `github_plan_role_arn` output |
+| `AWS_APPLY_ROLE_ARN` | `production` environment | `github_apply_role_arn` output |
+| `TF_STATE_BUCKET` | Repository | `state_bucket_name` output |
+| `ALERT_EMAIL` | Repository | Alert email address |
+| `LAMBDA_FUNCTIONS` | Repository | JSON map, e.g. `{"api":"budgettracker-dev-ApiFunction-...", ...}` |
+
+Pull requests then run the checks and a read-only plan. A merge to `main` that changes `environments/` or `modules/` plans again and, if there are changes, waits for approval before applying.
 
 ## Cost
 
@@ -123,6 +158,7 @@ Designed to run at **≈ $0/month**:
 | SNS email notifications | 1,000 / month | A handful |
 | AWS Budgets | Budgets without actions are free | 1 |
 | S3 state storage | Kilobytes | < $0.01 |
+| IAM OIDC provider and roles | IAM is free | 1 provider, 2 roles |
 | GitHub Actions | Free for public repos | — |
 
 ## What this project deliberately does not do

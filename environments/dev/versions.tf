@@ -12,7 +12,7 @@ terraform {
   }
 
   # Partial configuration: the bucket name comes from backend.hcl locally
-  # (git-ignored) or from a GitHub variable in CI, via -backend-config.
+  # (git-ignored) or from the TF_STATE_BUCKET secret in CI, via -backend-config.
   backend "s3" {
     key          = "dev/terraform.tfstate"
     region       = "eu-west-1"

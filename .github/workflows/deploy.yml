@@ -1,0 +1,119 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "environments/**"
+      - "modules/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never run two applies against the same state at once, and never cancel one
+# halfway through.
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  TERRAFORM_VERSION: "1.17.1"
+
+jobs:
+  plan:
+    name: plan (dev)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # checkout
+      id-token: write # request the GitHub OIDC token exchanged for AWS credentials
+    outputs:
+      changes: ${{ steps.plan.outputs.changes }}
+    defaults:
+      run:
+        working-directory: environments/dev
+    env:
+      TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
+      TF_VAR_lambda_functions: ${{ secrets.LAMBDA_FUNCTIONS }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Mask function names
+        env:
+          LAMBDA_FUNCTIONS: ${{ secrets.LAMBDA_FUNCTIONS }}
+        run: jq -r '.[]' <<<"$LAMBDA_FUNCTIONS" | while read -r name; do echo "::add-mask::$name"; done
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}
+          aws-region: eu-west-1
+          role-session-name: gha-plan-${{ github.run_id }}
+          mask-aws-account-id: true
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - name: terraform init
+        run: terraform init -backend-config="bucket=$TF_STATE_BUCKET"
+        env:
+          TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+      # -detailed-exitcode: 0 = no changes, 2 = changes, 1 = error. The apply
+      # job (and its approval prompt) only runs when there is something to do.
+      - name: terraform plan
+        id: plan
+        run: |
+          set +e
+          terraform plan -lock=false -no-color -detailed-exitcode
+          code=$?
+          set -e
+          if [ "$code" -eq 1 ]; then exit 1; fi
+          echo "changes=$([ "$code" -eq 2 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  apply:
+    name: apply (dev)
+    needs: plan
+    if: needs.plan.outputs.changes == 'true'
+    runs-on: ubuntu-latest
+    # Required reviewers on this environment pause the job until approved.
+    # The apply role trusts only tokens issued for this environment.
+    environment: production
+    permissions:
+      contents: read # checkout
+      id-token: write # request the GitHub OIDC token exchanged for AWS credentials
+    defaults:
+      run:
+        working-directory: environments/dev
+    env:
+      TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
+      TF_VAR_lambda_functions: ${{ secrets.LAMBDA_FUNCTIONS }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Mask function names
+        env:
+          LAMBDA_FUNCTIONS: ${{ secrets.LAMBDA_FUNCTIONS }}
+        run: jq -r '.[]' <<<"$LAMBDA_FUNCTIONS" | while read -r name; do echo "::add-mask::$name"; done
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+          aws-region: eu-west-1
+          role-session-name: gha-apply-${{ github.run_id }}
+          mask-aws-account-id: true
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+      - name: terraform init
+        run: terraform init -backend-config="bucket=$TF_STATE_BUCKET"
+        env:
+          TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+      # A saved plan file is not passed between jobs: it would embed the
+      # alert email and function names in a downloadable artifact on a public
+      # repo. The plan is recomputed under the state lock and applied as-is.
+      - name: terraform plan
+        run: terraform plan -no-color -out=tfplan
+      - name: terraform apply
+        run: terraform apply -no-color tfplan
