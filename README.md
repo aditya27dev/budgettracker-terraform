@@ -68,7 +68,7 @@ flowchart LR
 | Version pinning: exact range in roots, minimum only in modules, committed `.terraform.lock.hcl` | `versions.tf` files |
 | Partial backend configuration, so the bucket name is never committed | [`environments/dev/versions.tf`](environments/dev/versions.tf) |
 | GitHub OIDC federation: no long-lived AWS keys anywhere | [`bootstrap/github-oidc.tf`](bootstrap/github-oidc.tf) |
-| Trust policies pinned to exact `sub` claims (PRs, `main`, one GitHub environment) | [`bootstrap/github-oidc.tf`](bootstrap/github-oidc.tf) |
+| Trust policies pinned to exact `sub` claims (PRs, `main`, one GitHub environment), in GitHub's immutable ID-based format | [`bootstrap/github-oidc.tf`](bootstrap/github-oidc.tf) |
 | Split plan/apply roles, scoped by name prefix and state key; no IAM or Lambda write access | [`bootstrap/github-oidc.tf`](bootstrap/github-oidc.tf) |
 | CI pipeline: `fmt`, `validate` matrix, `tflint`, `checkov`, then plan on PRs | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
 | Gated deploy: `-detailed-exitcode` skips the approval when nothing changes; no overlapping applies | [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) |
@@ -90,6 +90,7 @@ flowchart LR
 | **Unencrypted SNS topic** | CloudWatch can't publish to topics using the AWS-managed SNS key. A customer-managed key costs money. | Alert text (alarm names, states) is not sensitive. |
 | **CI roles live in `bootstrap/`, applied by a human** | CI can never widen its own permissions. | Changing CI permissions needs a local apply. |
 | **Separate plan and apply roles** | PRs only ever get read-only credentials. The apply role trusts only jobs in the `production` environment, which requires a reviewer. | Two roles and two secrets to manage. |
+| **Trust policies match the immutable `sub` format** | This repo uses GitHub's immutable subject claims, so tokens carry `repo:<owner>@<owner-id>/<repo>@<repo-id>:...`. Matching the IDs means a renamed or re-created repo with the same name can never assume the roles. | The prefix is set in `github_sub_claim_prefix` and must be read from GitHub, not derived from `owner/repo`. |
 | **Plans run with `-lock=false`** | Keeps the plan role fully read-only, not even able to write a lock file. | A PR plan can race an apply; it's informational only. |
 | **Apply re-plans instead of using a saved plan artifact** | A plan file would embed the alert email and function names in a downloadable artifact on a public repo. | What is applied can differ from what the plan job showed if state moved in between. |
 | **Dependabot PRs skip the AWS plan** | Dependabot runs get no Actions secrets, and giving dependency updates AWS credentials would run unreviewed code with them. | Provider bumps get no PR plan; they are planned on `main`, and any change waits for approval. |
@@ -136,8 +137,15 @@ After the first apply, confirm the SNS subscription from the email AWS sends. Al
 
 ### CI/CD setup
 
-1. Create a GitHub environment named `production` with yourself as a required reviewer.
-2. Add these secrets (values come from the bootstrap outputs and your `terraform.tfvars`):
+1. Before applying `bootstrap/`, check the subject prefix of the repo's OIDC tokens and set `github_sub_claim_prefix` to it:
+
+   ```bash
+   gh api repos/<owner>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix
+   ```
+
+   With immutable subject claims it looks like `repo:<owner>@<owner-id>/<repo>@<repo-id>`; otherwise it is `repo:<owner>/<repo>`. A wrong prefix makes the AWS step fail with `Not authorized to perform sts:AssumeRoleWithWebIdentity`.
+2. Create a GitHub environment named `production` with yourself as a required reviewer, limited to the `main` branch.
+3. Add these secrets (values come from the bootstrap outputs and your `terraform.tfvars`):
 
 | Secret | Scope | Value |
 |---|---|---|
