@@ -9,10 +9,10 @@ BudgetTracker is a personal finance app running on AWS Lambda, deployed with [SS
 | Component | Status |
 |---|---|
 | Remote state bootstrap (S3, versioned, encrypted, native locking) | ✅ Applied |
-| Lambda monitoring module (errors, throttles, p95 duration → SNS email) | ✅ Built and validated (deploys with `dev`) |
-| AWS Budgets module (zero-spend alert) | ✅ Built and validated (deploys with `dev`) |
-| `dev` environment wiring the modules (S3 backend, native locking) | ✅ Built and validated |
-| GitHub OIDC provider + least-privilege plan/apply roles | ✅ Built (applied from `bootstrap/`) |
+| Lambda monitoring module (errors, throttles, p95 duration → SNS email) | ✅ Applied 2026-11-02 (alert path tested 2026-12-21) |
+| AWS Budgets module (zero-spend alert) | ✅ Applied 2026-11-02 |
+| `dev` environment wiring the modules (S3 backend, native locking) | ✅ Applied 2026-11-02 |
+| GitHub OIDC provider + least-privilege plan/apply roles | ✅ Applied 2026-12-21 (from `bootstrap/`) |
 | GitHub Actions CI/CD (PR checks, gated apply, Dependabot) | ✅ Built |
 
 ## Architecture
