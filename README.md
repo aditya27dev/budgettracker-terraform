@@ -13,7 +13,7 @@ BudgetTracker is a personal finance app running on AWS Lambda, deployed with [SS
 | AWS Budgets module (zero-spend alert) | ✅ Applied 2026-11-02 |
 | `dev` environment wiring the modules (S3 backend, native locking) | ✅ Applied 2026-11-02 |
 | GitHub OIDC provider + least-privilege plan/apply roles | ✅ Applied 2026-12-21 (from `bootstrap/`) |
-| GitHub Actions CI/CD (PR checks, gated apply, Dependabot) | ✅ Built |
+| GitHub Actions CI/CD (PR checks, gated apply, Dependabot) | ✅ Applied 2026-12-21 (CI and deploy verified on PR #2) |
 
 ## Architecture
 
@@ -92,6 +92,7 @@ flowchart LR
 | **Separate plan and apply roles** | PRs only ever get read-only credentials. The apply role trusts only jobs in the `production` environment, which requires a reviewer. | Two roles and two secrets to manage. |
 | **Plans run with `-lock=false`** | Keeps the plan role fully read-only, not even able to write a lock file. | A PR plan can race an apply; it's informational only. |
 | **Apply re-plans instead of using a saved plan artifact** | A plan file would embed the alert email and function names in a downloadable artifact on a public repo. | What is applied can differ from what the plan job showed if state moved in between. |
+| **Dependabot PRs skip the AWS plan** | Dependabot runs get no Actions secrets, and giving dependency updates AWS credentials would run unreviewed code with them. | Provider bumps get no PR plan; they are planned on `main`, and any change waits for approval. |
 | **Function names and account ID masked in logs** | The repo is public, so its Actions logs are too. | Logs are harder to read. |
 
 ## Repository layout
